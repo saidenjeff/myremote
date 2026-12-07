@@ -1,0 +1,56 @@
+name: Build & Sign MyRemote Windows Executables (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'windows-desktop-app/MyRemoteDesktop.cs'
+      - 'windows-agent/MyRemoteAgent.cs'
+      - '.github/workflows/build-windows-agent.yml'
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile MyRemoteDesktop.exe and MyRemoteAgent.exe with built-in .NET csc.exe
+        shell: cmd
+        run: |
+          if not exist public\agent mkdir public\agent
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu ^
+            /out:public\agent\MyRemoteDesktop.exe ^
+            /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
+            windows-desktop-app\MyRemoteDesktop.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu ^
+            /out:public\agent\MyRemoteAgent.exe ^
+            /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
+            windows-agent\MyRemoteAgent.cs
+
+      - name: Authenticode Sign Executables (when WINDOWS_CERT_PFX_BASE64 secret is configured)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CERT_B64)) {
+            Write-Host "Skipping Authenticode signing (WINDOWS_CERT_PFX_BASE64 secret is not configured)."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:CERT_PASS public\agent\MyRemoteDesktop.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:CERT_PASS public\agent\MyRemoteAgent.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item $pfxPath -Force
+
+      - name: Upload Windows Executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyRemote-Windows-Apps
+          path: |
+            public/agent/MyRemoteDesktop.exe
+            public/agent/MyRemoteAgent.exe
