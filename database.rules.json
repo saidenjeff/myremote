@@ -1,0 +1,79 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "newData.isBoolean()"
+      }
+    },
+    "webrtc_signaling": {
+      ".read": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true)",
+      "$sessionId": {
+        "$channelToken": {
+          ".validate": "$sessionId.length >= 6 && $sessionId.length <= 32 && $channelToken.length >= 32 && $channelToken.length <= 64",
+          ".read": "($channelToken.length >= 32) || (auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true))",
+          "meta": {
+            ".write": "(!data.exists() && newData.child('customerState').val() === 'ready') || (data.exists() && data.child('customerState').val() !== 'disconnected')",
+            "customerState": {
+              ".validate": "newData.isString() && (newData.val() === 'ready' || newData.val() === 'connecting' || newData.val() === 'connected' || newData.val() === 'disconnected')"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            }
+          },
+          "adminControl": {
+            ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true)",
+            "adminState": {
+              ".validate": "newData.isString() && (newData.val() === 'idle' || newData.val() === 'requesting' || newData.val() === 'connecting' || newData.val() === 'connected' || newData.val() === 'disconnected')"
+            },
+            "renegotiateSeq": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            }
+          },
+          "offer": {
+            ".write": "!data.parent().child('meta/customerState').exists() || data.parent().child('meta/customerState').val() !== 'disconnected'",
+            "type": {
+              ".validate": "newData.val() === 'offer'"
+            },
+            "sdp": {
+              ".validate": "newData.isString() && newData.val().length <= 32000"
+            },
+            "seq": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000"
+            }
+          },
+          "answer": {
+            ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true)",
+            "type": {
+              ".validate": "newData.val() === 'answer'"
+            },
+            "sdp": {
+              ".validate": "newData.isString() && newData.val().length <= 32000"
+            },
+            "seq": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000"
+            }
+          },
+          "customerCandidates": {
+            "$candId": {
+              ".write": "!data.exists() && (!data.parent().parent().child('meta/customerState').exists() || data.parent().parent().child('meta/customerState').val() !== 'disconnected')",
+              ".validate": "newData.hasChildren(['candidate', 'sdpMid', 'sdpMLineIndex', 'seq']) && newData.child('candidate').isString() && newData.child('candidate').val().length <= 2048"
+            }
+          },
+          "adminCandidates": {
+            "$candId": {
+              ".write": "!data.exists() && auth != null && ((auth.token.email_verified === true && auth.token.email === 'saidenjeff@gmail.com') || root.child('admins').child(auth.uid).val() === true)",
+              ".validate": "newData.hasChildren(['candidate', 'sdpMid', 'sdpMLineIndex', 'seq']) && newData.child('candidate').isString() && newData.child('candidate').val().length <= 2048"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,592 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'saidenjeff@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'lastLoginAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'lastLoginAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll([
+          'sessionId', 'sessionToken', 'disconnectProof', 'status',
+          'connectionStatus', 'signalingTransport', 'customerLabel',
+          'browserInfo', 'screenResolution', 'authorizedAdminUid',
+          'authorizedAdminEmail', 'createdAt', 'updatedAt', 'expiresAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'sessionToken', 'disconnectProof', 'status',
+          'connectionStatus', 'signalingTransport', 'customerLabel',
+          'browserInfo', 'screenResolution', 'authorizedAdminUid',
+          'authorizedAdminEmail', 'createdAt', 'updatedAt', 'expiresAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 6 && data.sessionId.size() <= 32 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.sessionToken is string && data.sessionToken.size() >= 32 && data.sessionToken.size() <= 64 && data.sessionToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.disconnectProof is string && data.disconnectProof.size() <= 64 &&
+        data.status in ['waiting', 'active', 'disconnected'] &&
+        data.connectionStatus in ['pending', 'connecting', 'connected', 'failed', 'disconnected'] &&
+        data.signalingTransport in ['rtdb', 'firestore'] &&
+        data.customerLabel is string && data.customerLabel.size() >= 1 && data.customerLabel.size() <= 80 &&
+        data.browserInfo is string && data.browserInfo.size() >= 1 && data.browserInfo.size() <= 120 &&
+        data.screenResolution is string && data.screenResolution.size() >= 1 && data.screenResolution.size() <= 32 &&
+        data.authorizedAdminUid is string && data.authorizedAdminUid.size() <= 128 &&
+        data.authorizedAdminEmail is string && data.authorizedAdminEmail.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.expiresAt is timestamp;
+    }
+
+    function isValidSignalingChannel(data) {
+      return data.keys().hasAll([
+          'sessionId', 'channelToken', 'offerSdp', 'offerType',
+          'answerSdp', 'answerType', 'customerState', 'adminState',
+          'renegotiateSeq', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'channelToken', 'offerSdp', 'offerType',
+          'answerSdp', 'answerType', 'customerState', 'adminState',
+          'renegotiateSeq', 'updatedAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 6 && data.sessionId.size() <= 32 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.channelToken is string && data.channelToken.size() >= 32 && data.channelToken.size() <= 64 && data.channelToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.offerSdp is string && data.offerSdp.size() <= 32000 &&
+        data.offerType in ['', 'offer'] &&
+        data.answerSdp is string && data.answerSdp.size() <= 32000 &&
+        data.answerType in ['', 'answer'] &&
+        data.customerState in ['ready', 'connecting', 'connected', 'disconnected'] &&
+        data.adminState in ['idle', 'requesting', 'connecting', 'connected', 'disconnected'] &&
+        data.renegotiateSeq is int && data.renegotiateSeq >= 0 && data.renegotiateSeq <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasAll([
+          'sessionId', 'channelToken', 'sender', 'candidate',
+          'sdpMid', 'sdpMLineIndex', 'renegotiateSeq', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'channelToken', 'sender', 'candidate',
+          'sdpMid', 'sdpMLineIndex', 'renegotiateSeq', 'createdAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 6 && data.sessionId.size() <= 32 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.channelToken is string && data.channelToken.size() >= 32 && data.channelToken.size() <= 64 && data.channelToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.sender in ['customer', 'admin'] &&
+        data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2048 &&
+        data.sdpMid is string && data.sdpMid.size() <= 128 &&
+        data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 64 &&
+        data.renegotiateSeq is int && data.renegotiateSeq >= 0 && data.renegotiateSeq <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSessionLog(data) {
+      return data.keys().hasAll([
+          'sessionId', 'event', 'actorRole', 'actorId',
+          'details', 'sessionTokenProof', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'event', 'actorRole', 'actorId',
+          'details', 'sessionTokenProof', 'createdAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 6 && data.sessionId.size() <= 32 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.event in ['session_started', 'admin_connected', 'admin_disconnected', 'customer_stopped', 'connection_failed'] &&
+        data.actorRole in ['customer', 'admin'] &&
+        data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+        data.details is string && data.details.size() <= 240 &&
+        data.sessionTokenProof is string && data.sessionTokenProof.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    // Master Gate helper for token-gated customer signaling channel
+    function sessionDoc(sessionId) {
+      return get(/databases/$(database)/documents/sessions/$(sessionId));
+    }
+
+    function isMatchingChannelToken(sessionId, channelToken) {
+      return channelToken is string &&
+        channelToken.size() >= 32 &&
+        channelToken.size() <= 64 &&
+        exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+        sessionDoc(sessionId).data.sessionToken == channelToken;
+    }
+
+    function isActiveChannelCustomer(sessionId, channelToken) {
+      return isMatchingChannelToken(sessionId, channelToken) &&
+        sessionDoc(sessionId).data.status != 'disconnected';
+    }
+
+    function isValidDesktopId(id) {
+      return id is string && id.size() == 9 && id.matches('^[0-9]{9}$');
+    }
+
+    function isValidDesktopSession(data) {
+      return data.keys().hasAll([
+          'desktopId', 'password', 'deviceToken', 'deviceTokenProof',
+          'machineName', 'osInfo', 'screenWidth', 'screenHeight',
+          'status', 'controlAllowed', 'viewerActive', 'activeAdminEmail',
+          'lastHeartbeatMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'desktopId', 'password', 'deviceToken', 'deviceTokenProof',
+          'machineName', 'osInfo', 'screenWidth', 'screenHeight',
+          'status', 'controlAllowed', 'viewerActive', 'activeAdminEmail',
+          'lastHeartbeatMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDesktopId(data.desktopId) &&
+        data.password is string && data.password.size() >= 6 && data.password.size() <= 12 && data.password.matches('^[A-Z0-9]+$') &&
+        data.deviceToken is string && data.deviceToken.size() >= 32 && data.deviceToken.size() <= 64 && data.deviceToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.deviceTokenProof is string && data.deviceTokenProof.size() <= 64 &&
+        data.machineName is string && data.machineName.size() >= 1 && data.machineName.size() <= 80 &&
+        data.osInfo is string && data.osInfo.size() >= 1 && data.osInfo.size() <= 120 &&
+        data.screenWidth is int && data.screenWidth >= 320 && data.screenWidth <= 7680 &&
+        data.screenHeight is int && data.screenHeight >= 240 && data.screenHeight <= 4320 &&
+        data.status in ['online', 'connected', 'offline'] &&
+        data.controlAllowed is bool &&
+        data.viewerActive is bool &&
+        data.activeAdminEmail is string && data.activeAdminEmail.size() <= 254 &&
+        data.lastHeartbeatMs is int && data.lastHeartbeatMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDesktopChannel(data) {
+      return data.keys().hasAll([
+          'desktopId', 'deviceToken', 'viewerActive', 'activeAdminEmail',
+          'frameSeq', 'frameWidth', 'frameHeight', 'frameData', 'frameUpdatedMs',
+          'commandSeq', 'commandBatch', 'commandAckSeq', 'updatedMs'
+        ]) &&
+        data.keys().hasOnly([
+          'desktopId', 'deviceToken', 'viewerActive', 'activeAdminEmail',
+          'frameSeq', 'frameWidth', 'frameHeight', 'frameData', 'frameUpdatedMs',
+          'commandSeq', 'commandBatch', 'commandAckSeq',
+          'clipboardText', 'clipboardSeq', 'qualityMode', 'updatedMs'
+        ]) &&
+        isValidDesktopId(data.desktopId) &&
+        data.deviceToken is string && data.deviceToken.size() >= 32 && data.deviceToken.size() <= 64 && data.deviceToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.viewerActive is bool &&
+        data.activeAdminEmail is string && data.activeAdminEmail.size() <= 254 &&
+        data.frameSeq is int && data.frameSeq >= 0 && data.frameSeq <= 10000000 &&
+        data.frameWidth is int && data.frameWidth >= 0 && data.frameWidth <= 3840 &&
+        data.frameHeight is int && data.frameHeight >= 0 && data.frameHeight <= 2160 &&
+        data.frameData is string && data.frameData.size() <= 850000 &&
+        data.frameUpdatedMs is int && data.frameUpdatedMs >= 0 &&
+        data.commandSeq is int && data.commandSeq >= 0 && data.commandSeq <= 10000000 &&
+        data.commandBatch is string && data.commandBatch.size() <= 16000 &&
+        data.commandAckSeq is int && data.commandAckSeq >= 0 && data.commandAckSeq <= 10000000 &&
+        (!('clipboardText' in data) || (data.clipboardText is string && data.clipboardText.size() <= 16000)) &&
+        (!('clipboardSeq' in data) || (data.clipboardSeq is int && data.clipboardSeq >= 0 && data.clipboardSeq <= 10000000)) &&
+        (!('qualityMode' in data) || (data.qualityMode in ['hd', 'balanced'])) &&
+        data.updatedMs is int && data.updatedMs >= 0;
+    }
+
+    function isValidDesktopControlInput(data) {
+      return data.keys().hasAll([
+          'desktopId', 'deviceToken', 'seq', 'entriesJson', 'updatedMs'
+        ]) &&
+        data.keys().hasOnly([
+          'desktopId', 'deviceToken', 'seq', 'entriesJson', 'updatedMs'
+        ]) &&
+        isValidDesktopId(data.desktopId) &&
+        data.deviceToken is string && data.deviceToken.size() >= 32 && data.deviceToken.size() <= 64 && data.deviceToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.seq is int && data.seq >= 0 && data.seq <= 10000000 &&
+        data.entriesJson is string && data.entriesJson.size() <= 32000 &&
+        data.updatedMs is int && data.updatedMs >= 0;
+    }
+
+    function desktopDoc(desktopId) {
+      return get(/databases/$(database)/documents/desktop_sessions/$(desktopId));
+    }
+
+    function isMatchingDesktopToken(desktopId, deviceToken) {
+      return isValidDesktopId(desktopId) &&
+        deviceToken is string &&
+        deviceToken.size() >= 32 &&
+        deviceToken.size() <= 64 &&
+        exists(/databases/$(database)/documents/desktop_sessions/$(desktopId)) &&
+        desktopDoc(desktopId).data.deviceToken == deviceToken;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /admins/{adminUid}
+    // -------------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) &&
+        isAdmin() &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) &&
+        isAdmin() &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isValidId(adminUid) && isAdmin() && adminUid != request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /users/{userId} (PII strictly isolated)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isAdmin() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().lastLoginAt == request.time;
+      allow update: if isValidId(userId) &&
+        isAdmin() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().role == existing().role &&
+        incoming().lastLoginAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastLoginAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /sessions/{sessionId}
+    // -------------------------------------------------------------------------
+    match /sessions/{sessionId} {
+      // Only authenticated, authorized administrators may read or list sessions
+      allow get: if isValidId(sessionId) && isAdmin();
+      allow list: if isAdmin();
+
+      // Customers create a new temporary session after explicit getDisplayMedia() approval
+      allow create: if isValidId(sessionId) &&
+        isValidSession(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().status == 'waiting' &&
+        incoming().connectionStatus == 'pending' &&
+        incoming().disconnectProof == '' &&
+        incoming().authorizedAdminUid == '' &&
+        incoming().authorizedAdminEmail == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().expiresAt > request.time &&
+        incoming().expiresAt <= request.time + duration.value(2, 'h');
+
+      // Action-based update with mandatory validation helper at entry
+      allow update: if isValidId(sessionId) &&
+        isValidSession(incoming()) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().sessionToken == existing().sessionToken &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().expiresAt == existing().expiresAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1 (Admin): Manage connection state, assign admin, or terminate session
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'connectionStatus', 'authorizedAdminUid', 'authorizedAdminEmail', 'updatedAt'
+            ])
+          ) ||
+          // Action 2 (Customer Disconnect): Must prove possession of sessionToken via disconnectProof
+          // Terminal state locked: cannot mutate once already disconnected
+          (
+            existing().status != 'disconnected' &&
+            incoming().status == 'disconnected' &&
+            incoming().connectionStatus == 'disconnected' &&
+            incoming().disconnectProof == existing().sessionToken &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'connectionStatus', 'disconnectProof', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(sessionId) && isAdmin();
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /sessions/{sessionId}/channels/{channelToken}
+      // Master Gate verifies parent session exists and channelToken == session.sessionToken
+      // -----------------------------------------------------------------------
+      match /channels/{channelToken} {
+        allow get: if isValidId(sessionId) && isValidId(channelToken) && (
+          isAdmin() || isMatchingChannelToken(sessionId, channelToken)
+        );
+        allow list: if isValidId(sessionId) && isAdmin();
+
+        allow create: if isValidId(sessionId) &&
+          isValidId(channelToken) &&
+          isValidSignalingChannel(incoming()) &&
+          incoming().sessionId == sessionId &&
+          incoming().channelToken == channelToken &&
+          incoming().answerSdp == '' &&
+          incoming().answerType == '' &&
+          incoming().adminState == 'idle' &&
+          incoming().renegotiateSeq == 0 &&
+          incoming().updatedAt == request.time &&
+          isActiveChannelCustomer(sessionId, channelToken);
+
+        allow update: if isValidId(sessionId) &&
+          isValidId(channelToken) &&
+          isValidSignalingChannel(incoming()) &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().channelToken == existing().channelToken &&
+          incoming().updatedAt == request.time && (
+            // Action 1 (Admin): Publish SDP answer, request renegotiation, or signal disconnect
+            (
+              isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'answerSdp', 'answerType', 'adminState', 'renegotiateSeq', 'updatedAt'
+              ])
+            ) ||
+            // Action 2 (Customer): Publish SDP offer or update customerState on active session
+            (
+              isActiveChannelCustomer(sessionId, channelToken) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'offerSdp', 'offerType', 'customerState', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(sessionId) && isValidId(channelToken) && isAdmin();
+
+        // ---------------------------------------------------------------------
+        // Subcollection: .../candidates/{candidateId} (Append-only ICE exchange)
+        // ---------------------------------------------------------------------
+        match /candidates/{candidateId} {
+          allow get: if isValidId(sessionId) && isValidId(channelToken) && isValidId(candidateId) && (
+            isAdmin() || isMatchingChannelToken(sessionId, channelToken)
+          );
+          allow list: if isValidId(sessionId) && isValidId(channelToken) && (
+            isAdmin() || (
+              isMatchingChannelToken(sessionId, channelToken) &&
+              resource.data.channelToken == channelToken
+            )
+          );
+
+          allow create: if isValidId(sessionId) &&
+            isValidId(channelToken) &&
+            isValidId(candidateId) &&
+            isValidIceCandidate(incoming()) &&
+            incoming().sessionId == sessionId &&
+            incoming().channelToken == channelToken &&
+            incoming().createdAt == request.time && (
+              (isAdmin() && incoming().sender == 'admin') ||
+              (isActiveChannelCustomer(sessionId, channelToken) && incoming().sender == 'customer')
+            );
+
+          allow update: if false;
+          allow delete: if isValidId(sessionId) && isValidId(channelToken) && isValidId(candidateId) && isAdmin();
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /session_logs/{logId}
+    // -------------------------------------------------------------------------
+    match /session_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId) &&
+        isValidSessionLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/sessions/$(incoming().sessionId)) && (
+          (
+            isAdmin() &&
+            incoming().actorRole == 'admin' &&
+            incoming().actorId == request.auth.uid
+          ) ||
+          (
+            incoming().actorRole == 'customer' &&
+            incoming().actorId == 'customer' &&
+            incoming().sessionTokenProof.size() >= 32 &&
+            sessionDoc(incoming().sessionId).data.sessionToken == incoming().sessionTokenProof
+          )
+        );
+
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /desktop_sessions/{desktopId} (UltraViewer-style Desktop App)
+    // -------------------------------------------------------------------------
+    match /desktop_sessions/{desktopId} {
+      // Only authenticated, authorized administrators can view IDs, passwords & device list
+      allow get: if isValidDesktopId(desktopId) && isAdmin();
+      allow list: if isAdmin();
+
+      // Desktop app registers its newly generated 9-digit ID, password, and 32-char secret token
+      allow create: if isValidDesktopId(desktopId) &&
+        isValidDesktopSession(incoming()) &&
+        incoming().desktopId == desktopId &&
+        incoming().deviceTokenProof == '' &&
+        incoming().status == 'online' &&
+        incoming().viewerActive == false &&
+        incoming().activeAdminEmail == '';
+
+      // Action-based update with validation at entry
+      allow update: if isValidDesktopId(desktopId) &&
+        isValidDesktopSession(incoming()) &&
+        incoming().desktopId == existing().desktopId &&
+        incoming().deviceToken == existing().deviceToken &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1 (Admin): Connect, disconnect, or mark viewerActive
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'viewerActive', 'activeAdminEmail', 'updatedAt'
+            ])
+          ) ||
+          // Action 2 (Desktop App): Proves possession of deviceToken via deviceTokenProof
+          (
+            incoming().deviceTokenProof == existing().deviceToken &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'password', 'controlAllowed', 'status', 'viewerActive',
+              'activeAdminEmail', 'lastHeartbeatMs', 'deviceTokenProof',
+              'machineName', 'osInfo', 'screenWidth', 'screenHeight', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidDesktopId(desktopId) && isAdmin();
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /desktop_sessions/{desktopId}/channels/{deviceToken}
+      // Token-gated live frame stream & remote clipboard sync
+      // -----------------------------------------------------------------------
+      match /channels/{deviceToken} {
+        allow get: if isValidDesktopId(desktopId) && isValidId(deviceToken) && (
+          isAdmin() || isMatchingDesktopToken(desktopId, deviceToken)
+        );
+        allow list: if isValidDesktopId(desktopId) && isAdmin();
+
+        allow create: if isValidDesktopId(desktopId) &&
+          isValidId(deviceToken) &&
+          isValidDesktopChannel(incoming()) &&
+          incoming().desktopId == desktopId &&
+          incoming().deviceToken == deviceToken &&
+          incoming().viewerActive == false &&
+          incoming().activeAdminEmail == '' &&
+          incoming().commandSeq == 0 &&
+          incoming().commandBatch == '' &&
+          isMatchingDesktopToken(desktopId, deviceToken);
+
+        allow update: if isValidDesktopId(desktopId) &&
+          isValidId(deviceToken) &&
+          isValidDesktopChannel(incoming()) &&
+          incoming().desktopId == existing().desktopId &&
+          incoming().deviceToken == existing().deviceToken && (
+            // Action 1 (Admin): Toggle viewerActive, qualityMode, or legacy commandBatch
+            (
+              isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'viewerActive', 'activeAdminEmail', 'qualityMode',
+                'commandSeq', 'commandBatch', 'updatedMs'
+              ])
+            ) ||
+            // Action 2 (Desktop App): Publish live HD frames and remote clipboard text
+            (
+              isMatchingDesktopToken(desktopId, deviceToken) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'frameSeq', 'frameWidth', 'frameHeight', 'frameData',
+                'frameUpdatedMs', 'clipboardText', 'clipboardSeq',
+                'commandAckSeq', 'viewerActive', 'activeAdminEmail', 'updatedMs'
+              ])
+            )
+          );
+
+        allow delete: if isValidDesktopId(desktopId) && isValidId(deviceToken) && isAdmin();
+
+        // ---------------------------------------------------------------------
+        // Subcollection: .../control/{controlDoc} (Zero-contention Admin input)
+        // ---------------------------------------------------------------------
+        match /control/{controlDoc} {
+          allow get: if isValidDesktopId(desktopId) && isValidId(deviceToken) && isValidId(controlDoc) && (
+            isAdmin() || isMatchingDesktopToken(desktopId, deviceToken)
+          );
+          allow list: if isValidDesktopId(desktopId) && isValidId(deviceToken) && isAdmin();
+
+          allow create: if isValidDesktopId(desktopId) &&
+            isValidId(deviceToken) &&
+            isValidId(controlDoc) &&
+            isValidDesktopControlInput(incoming()) &&
+            incoming().desktopId == desktopId &&
+            incoming().deviceToken == deviceToken && (
+              isAdmin() || isMatchingDesktopToken(desktopId, deviceToken)
+            );
+
+          allow update: if isValidDesktopId(desktopId) &&
+            isValidId(deviceToken) &&
+            isValidId(controlDoc) &&
+            isAdmin() &&
+            isValidDesktopControlInput(incoming()) &&
+            incoming().desktopId == existing().desktopId &&
+            incoming().deviceToken == existing().deviceToken;
+
+          allow delete: if isValidDesktopId(desktopId) && isValidId(deviceToken) && isValidId(controlDoc) && isAdmin();
+        }
+      }
+    }
+  }
+}

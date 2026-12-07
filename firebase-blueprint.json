@@ -1,0 +1,603 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator role registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the authorized administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Administrator email address."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed RBAC role identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile document for an authorized MyRemote administrator.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Administrator email address (PII)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Administrator display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "User role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Profile creation server timestamp."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Most recent login server timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "lastLoginAt"]
+    },
+    "ScreenSession": {
+      "title": "ScreenSession",
+      "description": "Represents a customer screen-sharing session registered in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique temporary session identifier."
+        },
+        "sessionToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "High-entropy temporary session capability token held by customer and authorized admins."
+        },
+        "disconnectProof": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Empty while active; customer must supply sessionToken here when closing the session."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "disconnected"],
+          "description": "Lifecycle status of the screen-sharing session."
+        },
+        "connectionStatus": {
+          "type": "string",
+          "enum": ["pending", "connecting", "connected", "failed", "disconnected"],
+          "description": "Current WebRTC peer connection state."
+        },
+        "signalingTransport": {
+          "type": "string",
+          "enum": ["rtdb", "firestore"],
+          "description": "Signaling transport used for this session."
+        },
+        "customerLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Customer device or browser display label."
+        },
+        "browserInfo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Compact user-agent browser and OS descriptor."
+        },
+        "screenResolution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Shared capture track dimensions (e.g. 1920x1080)."
+        },
+        "authorizedAdminUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "UID of the authorized administrator viewing or managing the session."
+        },
+        "authorizedAdminEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254,
+          "description": "Email of the authorized administrator viewing or managing the session."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sharing started."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest status transition."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Session expiration timestamp (max 2 hours from creation)."
+        }
+      },
+      "required": [
+        "sessionId",
+        "sessionToken",
+        "disconnectProof",
+        "status",
+        "connectionStatus",
+        "signalingTransport",
+        "customerLabel",
+        "browserInfo",
+        "screenResolution",
+        "authorizedAdminUid",
+        "authorizedAdminEmail",
+        "createdAt",
+        "updatedAt",
+        "expiresAt"
+      ]
+    },
+    "SignalingChannel": {
+      "title": "SignalingChannel",
+      "description": "Token-gated WebRTC SDP offer/answer handshake document under a session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerSdp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32000
+        },
+        "offerType": {
+          "type": "string",
+          "enum": ["", "offer"]
+        },
+        "answerSdp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32000
+        },
+        "answerType": {
+          "type": "string",
+          "enum": ["", "answer"]
+        },
+        "customerState": {
+          "type": "string",
+          "enum": ["ready", "connecting", "connected", "disconnected"]
+        },
+        "adminState": {
+          "type": "string",
+          "enum": ["idle", "requesting", "connecting", "connected", "disconnected"]
+        },
+        "renegotiateSeq": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "channelToken",
+        "offerSdp",
+        "offerType",
+        "answerSdp",
+        "answerType",
+        "customerState",
+        "adminState",
+        "renegotiateSeq",
+        "updatedAt"
+      ]
+    },
+    "IceCandidateRecord": {
+      "title": "IceCandidateRecord",
+      "description": "Append-only WebRTC ICE candidate exchanged on a token-gated signaling channel.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["customer", "admin"]
+        },
+        "candidate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sdpMid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "sdpMLineIndex": {
+          "type": "integer"
+        },
+        "renegotiateSeq": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "channelToken",
+        "sender",
+        "candidate",
+        "sdpMid",
+        "sdpMLineIndex",
+        "renegotiateSeq",
+        "createdAt"
+      ]
+    },
+    "SessionLog": {
+      "title": "SessionLog",
+      "description": "Immutable lifecycle event log tied to an existing session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "event": {
+          "type": "string",
+          "enum": [
+            "session_started",
+            "admin_connected",
+            "admin_disconnected",
+            "customer_stopped",
+            "connection_failed"
+          ]
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["customer", "admin"]
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "details": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "sessionTokenProof": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "event",
+        "actorRole",
+        "actorId",
+        "details",
+        "sessionTokenProof",
+        "createdAt"
+      ]
+    },
+    "DesktopSession": {
+      "title": "DesktopSession",
+      "description": "Standalone Windows Desktop App (UltraViewer-style) session with 9-digit ID, password, and live screen/control state.",
+      "type": "object",
+      "properties": {
+        "desktopId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[0-9]{9}$"
+        },
+        "password": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "deviceToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceTokenProof": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "osInfo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "screenWidth": {
+          "type": "integer"
+        },
+        "screenHeight": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online", "connected", "offline"]
+        },
+        "controlAllowed": {
+          "type": "boolean"
+        },
+        "viewerActive": {
+          "type": "boolean"
+        },
+        "activeAdminEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "lastHeartbeatMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "desktopId",
+        "password",
+        "deviceToken",
+        "deviceTokenProof",
+        "machineName",
+        "osInfo",
+        "screenWidth",
+        "screenHeight",
+        "status",
+        "controlAllowed",
+        "viewerActive",
+        "activeAdminEmail",
+        "lastHeartbeatMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DesktopChannel": {
+      "title": "DesktopChannel",
+      "description": "Token-gated live frame and batched mouse/keyboard command channel for a standalone Windows Desktop App session.",
+      "type": "object",
+      "properties": {
+        "desktopId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[0-9]{9}$"
+        },
+        "deviceToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "viewerActive": {
+          "type": "boolean"
+        },
+        "activeAdminEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "frameSeq": {
+          "type": "integer"
+        },
+        "frameWidth": {
+          "type": "integer"
+        },
+        "frameHeight": {
+          "type": "integer"
+        },
+        "frameData": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 850000
+        },
+        "frameUpdatedMs": {
+          "type": "integer"
+        },
+        "commandSeq": {
+          "type": "integer"
+        },
+        "commandBatch": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16000
+        },
+        "commandAckSeq": {
+          "type": "integer"
+        },
+        "clipboardText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16000
+        },
+        "clipboardSeq": {
+          "type": "integer"
+        },
+        "qualityMode": {
+          "type": "string",
+          "enum": ["hd", "balanced"]
+        },
+        "updatedMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "desktopId",
+        "deviceToken",
+        "viewerActive",
+        "activeAdminEmail",
+        "frameSeq",
+        "frameWidth",
+        "frameHeight",
+        "frameData",
+        "frameUpdatedMs",
+        "commandSeq",
+        "commandBatch",
+        "commandAckSeq",
+        "updatedMs"
+      ]
+    },
+    "DesktopControlInput": {
+      "title": "DesktopControlInput",
+      "description": "Dedicated zero-contention Admin-to-Desktop input queue storing a sliding window of sequenced mouse, keyboard, and clipboard commands.",
+      "type": "object",
+      "properties": {
+        "desktopId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[0-9]{9}$"
+        },
+        "deviceToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "entriesJson": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32000
+        },
+        "updatedMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "desktopId",
+        "deviceToken",
+        "seq",
+        "entriesJson",
+        "updatedMs"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted registry of authorized administrator accounts."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private administrator profiles with PII isolated to owner and admins."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ScreenSession" },
+      "description": "Active and historical screen-sharing sessions accessible only to authorized admins."
+    },
+    "/sessions/{sessionId}/channels/{channelToken}": {
+      "schema": { "$ref": "#/entities/SignalingChannel" },
+      "description": "Token-gated WebRTC offer/answer signaling channel for an active session."
+    },
+    "/sessions/{sessionId}/channels/{channelToken}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "Append-only ICE candidate exchange records for a signaling channel."
+    },
+    "/session_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SessionLog" },
+      "description": "Audit log entries referencing existing sessions."
+    },
+    "/desktop_sessions/{desktopId}": {
+      "schema": { "$ref": "#/entities/DesktopSession" },
+      "description": "Standalone Windows Desktop App sessions with 9-digit UltraViewer-style ID and password, readable only by authorized admins."
+    },
+    "/desktop_sessions/{desktopId}/channels/{deviceToken}": {
+      "schema": { "$ref": "#/entities/DesktopChannel" },
+      "description": "Token-gated live screen frame and clipboard sync channel shared only by the desktop app and authorized admins."
+    },
+    "/desktop_sessions/{desktopId}/channels/{deviceToken}/control/{controlDoc}": {
+      "schema": { "$ref": "#/entities/DesktopControlInput" },
+      "description": "Dedicated zero-contention Admin-to-Desktop input stream for low-latency typing, mouse, and clipboard commands."
+    }
+  }
+}
